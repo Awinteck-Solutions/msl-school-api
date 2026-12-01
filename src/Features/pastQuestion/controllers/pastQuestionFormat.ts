@@ -72,9 +72,104 @@ const STYLE_FILTER: Record<string, RegExp[]> = {
   margin: [/^\d+(\.\d+)?(px|pt|em|rem|%)(\s+\d+(\.\d+)?(px|pt|em|rem|%)){0,3}$/i],
 };
 
+const escapeHtmlText = (value: string) =>
+  String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+const decodeBasicEntities = (value: string) =>
+  String(value || "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+
+const isNumericCell = (cell: string) => {
+  const text = String(cell || "").trim();
+  if (!text || text === "-" || /^[-–—]+$/.test(text)) return true;
+  return /^[\(\[]?-?[\d,]+(?:\.\d+)?[\)\]]?%?$/.test(text.replace(/\s/g, ""));
+};
+
+/**
+ * Convert literal [TABLE] ... [/TABLE] pipe blocks (often left by extractors inside <p>/<br>)
+ * into real HTML tables so background / answers render correctly everywhere.
+ */
+export const expandPseudoTables = (input: unknown): string => {
+  let value = String(input ?? "");
+  if (!/\[TABLE\]/i.test(value)) return value;
+
+  // Auto-close a trailing unclosed [TABLE] so extract leftovers still convert.
+  const opens = (value.match(/\[TABLE\]/gi) || []).length;
+  const closes = (value.match(/\[\/TABLE\]/gi) || []).length;
+  if (opens > closes) value = `${value}\n[/TABLE]`;
+
+  value = value.replace(/<p([^>]*)>\s*(\[TABLE\][\s\S]*?\[\/TABLE\])\s*<\/p>/gi, "$2");
+
+  return value.replace(/\[TABLE\]([\s\S]*?)\[\/TABLE\]/gi, (_match, body: string) => {
+    const lines = decodeBasicEntities(body)
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/p>\s*<p[^>]*>/gi, "\n")
+      .replace(/<\/div>\s*<div[^>]*>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .split(/\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !/^\[\/?TABLE\]$/i.test(line));
+
+    if (!lines.length) return "";
+
+    const rows = lines
+      .map((line) =>
+        line
+          .split("|")
+          .map((cell) => cell.trim())
+          .filter(
+            (cell, index, all) =>
+              !(all.length > 2 && cell === "" && (index === 0 || index === all.length - 1))
+          )
+      )
+      .filter((row) => row.length);
+
+    if (!rows.length) return "";
+    if (rows.length === 1 && rows[0].length === 1) {
+      return `<p>${escapeHtmlText(rows[0][0])}</p>`;
+    }
+
+    const width = Math.max(...rows.map((row) => row.length));
+    const normalized = rows.map((row) => {
+      const next = [...row];
+      while (next.length < width) next.push("");
+      return next;
+    });
+
+    const firstNumeric = normalized[0].slice(1).filter(Boolean).every(isNumericCell);
+    const headerCount = firstNumeric ? 0 : 1;
+    const head = normalized.slice(0, headerCount);
+    const bodyRows = normalized.slice(headerCount);
+
+    const rowHtml = (cells: string[], header: boolean) => {
+      const tag = header ? "th" : "td";
+      return `<tr>${cells
+        .map((cell, index) => {
+          const align =
+            index > 0 && isNumericCell(cell) ? ' align="right"' : "";
+          return `<${tag}${align}>${escapeHtmlText(cell)}</${tag}>`;
+        })
+        .join("")}</tr>`;
+    };
+
+    return `<table border="1" cellpadding="4" cellspacing="0">${
+      head.length ? `<thead>${head.map((row) => rowHtml(row, true)).join("")}</thead>` : ""
+    }<tbody>${bodyRows.map((row) => rowHtml(row, false)).join("")}</tbody></table>`;
+  });
+};
+
 /** Allowlist-only HTML: no scripts, links, or event handlers. Limited inline styles and images. */
 export const sanitizeQuestionHtml = (html: unknown): string =>
-  sanitizeHtml(String(html ?? ""), {
+  sanitizeHtml(expandPseudoTables(html), {
     allowedTags: ALLOWED_TAGS,
     allowedAttributes: {
       th: ["colspan", "rowspan", "align", "valign", "width", "style", "class"],
@@ -226,7 +321,7 @@ backgroundHtml rules:
 
 HTML rules (important):
 - Reproduce the PDF content faithfully and completely. Do not summarise, shorten, reorder or correct it.
-- Keep every table as a real <table> with <thead>/<tbody>, <tr>, <th>, <td>. Use colspan/rowspan for merged cells. Keep all numbers, currency symbols, brackets and alignment-relevant empty cells exactly.
+- Keep every table as a real <table> with <thead>/<tbody>, <tr>, <th>, <td>. Use colspan/rowspan for merged cells. Keep all numbers, currency symbols, brackets and alignment-relevant empty cells exactly. NEVER write pseudo markers like [TABLE], [/TABLE], or pipe-only "A | B | C" rows instead of a real HTML table.
 - Prefer text-align via style or align attributes so columns that are right/centre aligned in the PDF stay that way. Paragraphs of prose may use style="text-align:justify".
 - Keep bullet lists as <ul><li>, numbered lists as <ol><li> (use type="a"/"i" for lettered/roman lists). Nested lists go inside the parent <li>.
 - Use <p> for paragraphs, <strong> for bold, <em> for italic, <u> for underline, <sub>/<sup> for subscripts and superscripts.
