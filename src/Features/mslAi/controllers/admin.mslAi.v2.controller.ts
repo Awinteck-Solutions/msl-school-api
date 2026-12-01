@@ -178,7 +178,7 @@ export class AdminMslAiV2Controller {
               "Vector database service unavailable. Please check Qdrant server connection.",
             error: "Qdrant connection timeout",
             details: {
-              qdrantUrl: process.env.QDRANT_URL || "http://localhost:6333",
+              qdrantUrl: process.env.QDRANT_URL_PROD || "http://localhost:6333",
               suggestion: "Ensure Qdrant server is running and accessible",
             },
           });
@@ -233,7 +233,7 @@ export class AdminMslAiV2Controller {
                   "Vector database service unavailable during data storage.",
                 error: "Qdrant connection timeout during upsert",
                 details: {
-                  qdrantUrl: process.env.QDRANT_URL || "http://localhost:6333",
+                  qdrantUrl: process.env.QDRANT_URL_PROD || "http://localhost:6333",
                   suggestion: "Ensure Qdrant server is running and accessible",
                 },
               });
@@ -364,7 +364,7 @@ export class AdminMslAiV2Controller {
               "Vector database service unavailable. Please check Qdrant server connection.",
             error: "Qdrant connection timeout",
             details: {
-              qdrantUrl: process.env.QDRANT_URL || "http://localhost:6333",
+              qdrantUrl: process.env.QDRANT_URL_PROD || "http://localhost:6333",
               suggestion: "Ensure Qdrant server is running and accessible",
             },
           });
@@ -456,7 +456,7 @@ export class AdminMslAiV2Controller {
                   "Vector database service unavailable during data storage.",
                 error: "Qdrant connection timeout during upsert",
                 details: {
-                  qdrantUrl: process.env.QDRANT_URL || "http://localhost:6333",
+                  qdrantUrl: process.env.QDRANT_URL_PROD || "http://localhost:6333",
                   suggestion: "Ensure Qdrant server is running and accessible",
                 },
               });
@@ -1020,7 +1020,7 @@ export class AdminMslAiV2Controller {
         success: true,
         message: "Qdrant connection successful",
         data: {
-          qdrantUrl: process.env.QDRANT_URL || "http://localhost:6333",
+          qdrantUrl: process.env.QDRANT_URL_PROD || "http://localhost:6333",
           collections: collections.collections?.map((c: any) => c.name) || [],
           totalCollections: collections.collections?.length || 0,
         },
@@ -1034,14 +1034,14 @@ export class AdminMslAiV2Controller {
         errorDetails = {
           issue: "Connection timeout",
           suggestion: "Check if Qdrant server is running and accessible",
-          qdrantUrl: process.env.QDRANT_URL || "http://localhost:6333",
+          qdrantUrl: process.env.QDRANT_URL_PROD || "http://localhost:6333",
         };
       } else if (error.message?.includes("fetch failed")) {
         errorMessage = "Qdrant server unreachable";
         errorDetails = {
           issue: "Network connectivity issue",
           suggestion: "Check network connection and Qdrant server status",
-          qdrantUrl: process.env.QDRANT_URL || "http://localhost:6333",
+          qdrantUrl: process.env.QDRANT_URL_PROD || "http://localhost:6333",
         };
       } else {
         errorDetails = {

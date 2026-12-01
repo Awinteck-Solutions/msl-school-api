@@ -16,8 +16,24 @@ export const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });
 
-export const qdrant = new QdrantClient({
-  url: process.env.QDRANT_URL || "http://localhost:6333",
+let _qdrant: QdrantClient | null = null;
+const getQdrant = () => {
+  if (!_qdrant) {
+    _qdrant = new QdrantClient({
+      url: process.env.QDRANT_URL_PROD || "http://localhost:6333",
+      apiKey: process.env.QDRANT_API_KEY_PROD,
+      checkCompatibility: false,
+    });
+  }
+  return _qdrant;
+};
+/** Lazy client so dotenv can load before the first Qdrant call. */
+export const qdrant = new Proxy({} as QdrantClient, {
+  get(_target, prop, _receiver) {
+    const client = getQdrant() as any;
+    const value = client[prop];
+    return typeof value === "function" ? value.bind(client) : value;
+  },
 });
 
 const streamToBuffer = async (stream: Readable | Uint8Array | Buffer) => {
@@ -78,7 +94,7 @@ export const handleQdrantOperation = async (
     ) {
       throw new Error(
         `Vector database service unavailable during ${operationName}. Please check Qdrant server connection at ${
-          process.env.QDRANT_URL || "http://localhost:6333"
+          process.env.QDRANT_URL_PROD || "http://localhost:6333"
         }`
       );
     }

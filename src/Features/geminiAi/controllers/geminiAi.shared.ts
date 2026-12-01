@@ -48,13 +48,41 @@ export const LESSON_FILES_BASE_URL =
   "https://mslbucketmain.s3.us-east-1.amazonaws.com/";
 export const s3 = new S3Client({});
 
-export const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
-export const geminiChatModel = genAI.getGenerativeModel({
-  model: GEMINI_CHAT_MODEL,
+let _genAI: GoogleGenerativeAI | null = null;
+const getGenAI = () => {
+  if (!_genAI) {
+    const apiKey = process.env.GEMINI_API_KEY || "";
+    if (!apiKey) {
+      throw new Error("Missing GEMINI_API_KEY");
+    }
+    _genAI = new GoogleGenerativeAI(apiKey);
+  }
+  return _genAI;
+};
+
+const lazyModel = (getModel: () => ReturnType<GoogleGenerativeAI["getGenerativeModel"]>) =>
+  new Proxy({} as ReturnType<GoogleGenerativeAI["getGenerativeModel"]>, {
+    get(_target, prop) {
+      const model = getModel() as any;
+      const value = model[prop];
+      return typeof value === "function" ? value.bind(model) : value;
+    },
+  });
+
+/** Lazy clients so dotenv can load before the first Gemini call. */
+export const genAI = new Proxy({} as GoogleGenerativeAI, {
+  get(_target, prop) {
+    const client = getGenAI() as any;
+    const value = client[prop];
+    return typeof value === "function" ? value.bind(client) : value;
+  },
 });
-export const geminiEmbeddingModel = genAI.getGenerativeModel({
-  model: GEMINI_EMBEDDING_MODEL,
-});
+export const geminiChatModel = lazyModel(() =>
+  getGenAI().getGenerativeModel({ model: GEMINI_CHAT_MODEL })
+);
+export const geminiEmbeddingModel = lazyModel(() =>
+  getGenAI().getGenerativeModel({ model: GEMINI_EMBEDDING_MODEL })
+);
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 export const callGeminiAudioTranscription = async (params: {
@@ -251,9 +279,24 @@ export const geminiTtsToWavBase64 = (dataBase64: string, mimeType?: string) => {
   ]).toString("base64");
 };
 
-export const qdrant = new QdrantClient({
-  url: process.env.QDRANT_URL_PROD || process.env.QDRANT_URL || "http://localhost:6333",
-  apiKey: process.env.QDRANT_API_KEY_PROD || process.env.QDRANT_API_KEY,
+let _qdrant: QdrantClient | null = null;
+const getQdrant = () => {
+  if (!_qdrant) {
+    _qdrant = new QdrantClient({
+      url: process.env.QDRANT_URL_PROD || "http://localhost:6333",
+      apiKey: process.env.QDRANT_API_KEY_PROD,
+      checkCompatibility: false,
+    });
+  }
+  return _qdrant;
+};
+/** Lazy client so dotenv can load before the first Qdrant call. */
+export const qdrant = new Proxy({} as QdrantClient, {
+  get(_target, prop, _receiver) {
+    const client = getQdrant() as any;
+    const value = client[prop];
+    return typeof value === "function" ? value.bind(client) : value;
+  },
 });
 
 const streamToBuffer = async (stream: Readable | Uint8Array | Buffer) => {
@@ -656,7 +699,7 @@ export const handleQdrantOperation = async (
     ) {
       throw new Error(
         `Vector database service unavailable during ${operationName}. Please check Qdrant server connection at ${
-          process.env.QDRANT_URL || "http://localhost:6333"
+          process.env.QDRANT_URL_PROD || "http://localhost:6333"
         }`
       );
     }
