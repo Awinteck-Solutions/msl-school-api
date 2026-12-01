@@ -12,8 +12,26 @@ export const COLLECTION_NAME = "msl_ai";
 export const bucketName = process.env.S3_BUCKET || "";
 export const s3 = new S3Client({});
 
-export const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
+let _openai: OpenAI | null = null;
+const getOpenAI = () => {
+  if (!_openai) {
+    const apiKey = process.env.OPENAI_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        "OPENAI_API_KEY is not configured. Legacy mslAi routes require it; use Gemini AI endpoints instead."
+      );
+    }
+    _openai = new OpenAI({ apiKey });
+  }
+  return _openai;
+};
+/** Lazy client so app boot does not require OPENAI_API_KEY. */
+export const openai = new Proxy({} as OpenAI, {
+  get(_target, prop) {
+    const client = getOpenAI() as any;
+    const value = client[prop];
+    return typeof value === "function" ? value.bind(client) : value;
+  },
 });
 
 let _qdrant: QdrantClient | null = null;
