@@ -15,6 +15,7 @@ import {
   geminiChatModel,
   getContextFromQdrant,
   searchAiCollections,
+  toWavChunks,
 } from "../../geminiAi/controllers/geminiAi.shared";
 import AiUsage from "../../mslAi/schema/aiUsage.schema";
 import { recordStudentActivity } from "../../gamification/service/gamification.service";
@@ -99,64 +100,6 @@ const detectAudioMimeType = (mimeType?: string, fallback = "audio/webm") => {
   if (normalized.includes("video/webm")) return "audio/webm";
   if (normalized.includes("application/octet-stream")) return fallback;
   return fallback;
-};
-
-const parseAudioMimeSampleRate = (mimeType?: string) => {
-  if (!mimeType) return 24000;
-  const match = mimeType.match(/rate=(\d+)/i);
-  if (match && match[1]) return Number(match[1]);
-  return 24000;
-};
-
-const extractWavSampleRate = (buffer: Buffer) => {
-  if (buffer.length < 28) return 24000;
-  const riff = buffer.toString("ascii", 0, 4);
-  const wave = buffer.toString("ascii", 8, 12);
-  if (riff !== "RIFF" || wave !== "WAVE") return 24000;
-  return buffer.readUInt32LE(24);
-};
-
-const buildWavHeader = (dataLength: number, sampleRate: number) => {
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0);
-  header.writeUInt32LE(36 + dataLength, 4);
-  header.write("WAVE", 8);
-  header.write("fmt ", 12);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(sampleRate, 24);
-  header.writeUInt32LE(sampleRate * 2, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write("data", 36);
-  header.writeUInt32LE(dataLength, 40);
-  return header;
-};
-
-const toWavChunks = (
-  dataBase64: string,
-  mimeType?: string,
-  chunkSize = 32000
-) => {
-  const audioBuffer = Buffer.from(dataBase64, "base64");
-  const isWav =
-    mimeType?.toLowerCase().includes("wav") &&
-    audioBuffer.toString("ascii", 0, 4) === "RIFF";
-  const sampleRate = isWav
-    ? extractWavSampleRate(audioBuffer)
-    : parseAudioMimeSampleRate(mimeType);
-  const pcmBuffer = isWav ? audioBuffer.slice(44) : audioBuffer;
-  const chunks: string[] = [];
-  for (let i = 0; i < pcmBuffer.length; i += chunkSize) {
-    const pcmChunk = pcmBuffer.slice(i, i + chunkSize);
-    const wavChunk = Buffer.concat([
-      buildWavHeader(pcmChunk.length, sampleRate),
-      pcmChunk,
-    ]);
-    chunks.push(wavChunk.toString("base64"));
-  }
-  return chunks;
 };
 
 const findLastBoundaryIndex = (text: string, minChars = 48) => {

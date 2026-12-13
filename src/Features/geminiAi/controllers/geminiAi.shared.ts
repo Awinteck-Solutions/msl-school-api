@@ -265,18 +265,78 @@ const buildPcmWavHeader = (dataLength: number, sampleRate: number) => {
   return header;
 };
 
-/** Convert Gemini TTS inline audio (PCM or WAV) into a single playable WAV base64 string. */
+/**
+ * Gemini 3.8 TTS unary responses are WAV with a trailing C2PA metadata chunk.
+ * Treating bytes after the `data` chunk as PCM plays as static/scratch.
+ * Detect RIFF by magic bytes (not mime alone) and extract only PCM samples.
+ */
+export const extractPcmFromGeminiAudio = (
+  audioBuffer: Buffer,
+  mimeType?: string
+): { pcm: Buffer; sampleRate: number } => {
+  const isRiff =
+    audioBuffer.length >= 12 &&
+    audioBuffer.toString("ascii", 0, 4) === "RIFF" &&
+    audioBuffer.toString("ascii", 8, 12) === "WAVE";
+
+  if (!isRiff) {
+    return {
+      pcm: audioBuffer,
+      sampleRate: parsePcmSampleRate(mimeType),
+    };
+  }
+
+  let sampleRate = 24000;
+  let pcm: Buffer | null = null;
+  let offset = 12;
+  while (offset + 8 <= audioBuffer.length) {
+    const id = audioBuffer.toString("ascii", offset, offset + 4);
+    const size = audioBuffer.readUInt32LE(offset + 4);
+    const dataStart = offset + 8;
+    const dataEnd = Math.min(dataStart + size, audioBuffer.length);
+    if (id === "fmt " && size >= 16) {
+      sampleRate = audioBuffer.readUInt32LE(dataStart + 4) || sampleRate;
+    } else if (id === "data") {
+      pcm = audioBuffer.subarray(dataStart, dataEnd);
+    }
+    offset = dataStart + size + (size % 2);
+  }
+
+  if (pcm) return { pcm, sampleRate };
+  // Classic 44-byte header only.
+  return { pcm: audioBuffer.subarray(44), sampleRate };
+};
+
+/** Convert Gemini TTS inline audio (PCM or WAV) into a clean playable WAV base64 string. */
 export const geminiTtsToWavBase64 = (dataBase64: string, mimeType?: string) => {
   const audioBuffer = Buffer.from(dataBase64, "base64");
-  const isWav =
-    mimeType?.toLowerCase().includes("wav") &&
-    audioBuffer.toString("ascii", 0, 4) === "RIFF";
-  if (isWav) return dataBase64;
-  const sampleRate = parsePcmSampleRate(mimeType);
+  const { pcm, sampleRate } = extractPcmFromGeminiAudio(audioBuffer, mimeType);
   return Buffer.concat([
-    buildPcmWavHeader(audioBuffer.length, sampleRate),
-    audioBuffer,
+    buildPcmWavHeader(pcm.length, sampleRate),
+    pcm,
   ]).toString("base64");
+};
+
+/** Split Gemini TTS audio into clean WAV base64 chunks (C2PA/metadata stripped). */
+export const toWavChunks = (
+  dataBase64: string,
+  mimeType?: string,
+  chunkSize = 32000
+) => {
+  const audioBuffer = Buffer.from(dataBase64, "base64");
+  const { pcm, sampleRate } = extractPcmFromGeminiAudio(audioBuffer, mimeType);
+  const chunks: string[] = [];
+  const size = Math.max(2, Number(chunkSize) || 32000);
+  for (let i = 0; i < pcm.length; i += size) {
+    const pcmChunk = pcm.subarray(i, i + size);
+    chunks.push(
+      Buffer.concat([
+        buildPcmWavHeader(pcmChunk.length, sampleRate),
+        pcmChunk,
+      ]).toString("base64")
+    );
+  }
+  return chunks;
 };
 
 let _qdrant: QdrantClient | null = null;

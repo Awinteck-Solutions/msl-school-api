@@ -16,6 +16,7 @@ import {
   geminiChatModel,
   getContextFromQdrant,
   resolveVectorFormat,
+  toWavChunks,
   GEMINI_LIVE_MODEL,
   GEMINI_LIVE_AUDIO_MIME,
   qdrant,
@@ -45,18 +46,9 @@ const detectAudioMimeType = (mimeType?: string, fallback = "audio/webm") => {
 };
 
 const parseAudioMimeSampleRate = (mimeType?: string) => {
-  if (!mimeType) return 24000;
-  const match = mimeType.match(/rate=(\d+)/i);
-  if (match && match[1]) return Number(match[1]);
-  return 24000;
-};
-
-const extractWavSampleRate = (buffer: Buffer) => {
-  if (buffer.length < 28) return 24000;
-  const riff = buffer.toString("ascii", 0, 4);
-  const wave = buffer.toString("ascii", 8, 12);
-  if (riff !== "RIFF" || wave !== "WAVE") return 24000;
-  return buffer.readUInt32LE(24);
+  const match = String(mimeType || "").match(/rate=(\d+)/i);
+  const rate = match?.[1] ? Number(match[1]) : 24000;
+  return Number.isFinite(rate) && rate > 0 ? rate : 24000;
 };
 
 const buildWavHeader = (dataLength: number, sampleRate: number) => {
@@ -77,32 +69,6 @@ const buildWavHeader = (dataLength: number, sampleRate: number) => {
   return header;
 };
 
-const toWavChunks = (
-  dataBase64: string,
-  mimeType?: string,
-  chunkSize = 32000
-) => {
-  const audioBuffer = Buffer.from(dataBase64, "base64");
-  const isWav =
-    mimeType?.toLowerCase().includes("wav") &&
-    audioBuffer.toString("ascii", 0, 4) === "RIFF";
-  const sampleRate = isWav
-    ? extractWavSampleRate(audioBuffer)
-    : parseAudioMimeSampleRate(mimeType);
-  const pcmBuffer = isWav ? audioBuffer.slice(44) : audioBuffer;
-  const chunks: string[] = [];
-
-  for (let i = 0; i < pcmBuffer.length; i += chunkSize) {
-    const pcmChunk = pcmBuffer.slice(i, i + chunkSize);
-    const wavChunk = Buffer.concat([
-      buildWavHeader(pcmChunk.length, sampleRate),
-      pcmChunk,
-    ]);
-    chunks.push(wavChunk.toString("base64"));
-  }
-
-  return chunks;
-};
 const findLastBoundaryIndex = (text: string, minChars = 48) => {
   if (String(text || "").trim().length < minChars) return -1;
   // Prefer sentence ends so TTS starts on a usable phrase, not every comma.
