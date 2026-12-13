@@ -20,6 +20,7 @@ import AiUsage from "../../mslAi/schema/aiUsage.schema";
 import { recordStudentActivity } from "../../gamification/service/gamification.service";
 import { getUserEnrolledCourseIds } from "./subscription.service";
 import { enqueueGeneration, generationStatus as readGenerationStatus } from "../../geminiAi/generationJob.service";
+import { QUIZ_OPTION_RULES, randomizeQuizOptions } from "../../geminiAi/quizOptions";
 
 const GENERAL_SYSTEM_PROMPT = `
 You are a helpful AI assistant with access to MSL learning materials and general knowledge. Answer the question using the provided MSL context when available and relevant. Even when the MSL context is available, still use your general subject knowledge to enhance and modify the response so it is accurate, relevant, and complete. If the MSL context doesn't contain sufficient information to answer the question, use your general knowledge to provide a helpful and accurate response. Always be informative and educational in your responses.
@@ -58,7 +59,8 @@ const FLASHCARD_PROMPT = (count: number) =>
   `You are an educational assistant. Based on the following content, generate exactly ${count} flashcards. Each flashcard must have "term" and "definition". Rules for "term": use exactly one or two words only—a short label, concept name, or key vocabulary. Rules for "definition": a clear answer or explanation. Output ONLY a valid JSON array of objects with keys "term" and "definition". No other text, no markdown code fence.`;
 
 const QUIZ_PROMPT = (numQuestions: number) =>
-  `You are an educational assistant. Based on the following content, generate exactly ${numQuestions} multiple-choice quiz questions. Each question must be a JSON object with: "title" (the question text), "objectives" (array of 4 option strings), "answer" (the exact text of the correct option), "answer_notes" (brief explanation, optional), "difficulty" (one of: EASY, MEDIUM, HARD, NEUTRAL). Output ONLY a valid JSON array of these objects. No other text, no markdown code fence.`;
+  `You are an educational assistant. Based on the following content, generate exactly ${numQuestions} multiple-choice quiz questions. Each question must be a JSON object with: "title" (the question text), "objectives" (array of 4 option strings), "answer" (the exact text of the correct option), "answer_notes" (brief explanation, optional), "difficulty" (one of: EASY, MEDIUM, HARD, NEUTRAL). Output ONLY a valid JSON array of these objects. No other text, no markdown code fence.
+${QUIZ_OPTION_RULES}`;
 
 const removeAsterisks = (text: string) => String(text || "").replace(/\*/g, "");
 
@@ -902,23 +904,29 @@ export class SubscriptionAiV2Controller {
             typeof item.answer === "string"
         )
         .slice(0, numQ)
-        .map((item) => ({
-          title: String(item.title).trim(),
-          type: "MULTIPLE_CHOICE",
-          difficulty: validDifficulty.includes(
-            String(item.difficulty || "").toUpperCase()
-          )
-            ? String(item.difficulty).toUpperCase()
-            : "NEUTRAL",
-          objectives: (item.objectives || [])
-            .map((option: unknown) => String(option).trim())
-            .slice(0, 10),
-          objectivesWithImage: [],
-          answer: String(item.answer).trim(),
-          answer_notes: item.answer_notes
-            ? String(item.answer_notes).trim()
-            : undefined,
-        }));
+        .map((item) => {
+          const shuffled = randomizeQuizOptions(
+            (item.objectives || [])
+              .map((option: unknown) => String(option).trim())
+              .slice(0, 10),
+            String(item.answer).trim()
+          );
+          return {
+            title: String(item.title).trim(),
+            type: "MULTIPLE_CHOICE",
+            difficulty: validDifficulty.includes(
+              String(item.difficulty || "").toUpperCase()
+            )
+              ? String(item.difficulty).toUpperCase()
+              : "NEUTRAL",
+            objectives: shuffled.objectives,
+            objectivesWithImage: [],
+            answer: shuffled.answer,
+            answer_notes: item.answer_notes
+              ? String(item.answer_notes).trim()
+              : undefined,
+          };
+        });
 
       await persistUsage({
         student: currentUser.id,

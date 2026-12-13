@@ -25,6 +25,7 @@ import { recordStudentActivity } from "../../gamification/service/gamification.s
 // Async job helpers — re-enable with generationStatus / enqueueGeneration wrappers below.
 import { enqueueGeneration, generationStatus as readGenerationStatus } from "../generationJob.service";
 import { resolveTtsVoice } from "./aiVoice.service";
+import { QUIZ_OPTION_RULES, randomizeQuizOptions } from "../quizOptions";
 
 interface MulterRequest extends Request {
   file?: {
@@ -306,7 +307,8 @@ const FLASHCARD_PROMPT = (count: number) =>
   `You are an educational assistant. Based on the following content, generate exactly ${count} flashcards. Each flashcard must have "term" and "definition". Rules for "term": use exactly one or two words only—a short label, concept name, or key vocabulary (e.g. "Mitochondria", "Supply and demand"). Do not use questions, full sentences, phrases longer than two words, or punctuation-heavy clauses. Rules for "definition": a clear answer or explanation (can be a short sentence). Output ONLY a valid JSON array of objects with keys "term" and "definition". No other text, no markdown code fence. Example: [{"term":"Photosynthesis","definition":"The process by which plants convert light into chemical energy."}]`;
 
 const QUIZ_PROMPT = (numQuestions: number) =>
-  `You are an educational assistant. Based on the following content, generate exactly ${numQuestions} multiple-choice quiz questions. Each question must be a JSON object with: "title" (the question text), "objectives" (array of 4 option strings), "answer" (the exact text of the correct option), "answer_notes" (brief explanation, optional), "difficulty" (one of: EASY, MEDIUM, HARD, NEUTRAL). Output ONLY a valid JSON array of these objects. No other text, no markdown code fence. Example: [{"title":"What is X?","objectives":["A","B","C","D"],"answer":"B","answer_notes":"Because...","difficulty":"MEDIUM"}]`;
+  `You are an educational assistant. Based on the following content, generate exactly ${numQuestions} multiple-choice quiz questions. Each question must be a JSON object with: "title" (the question text), "objectives" (array of 4 option strings), "answer" (the exact text of the correct option), "answer_notes" (brief explanation, optional), "difficulty" (one of: EASY, MEDIUM, HARD, NEUTRAL). Output ONLY a valid JSON array of these objects. No other text, no markdown code fence. Example: [{"title":"What is X?","objectives":["Option one","Option two","Option three","Option four"],"answer":"Option two","answer_notes":"Because...","difficulty":"MEDIUM"}]
+${QUIZ_OPTION_RULES}`;
 
 export class GeminiAiV2Controller {
   static async queryGeneralWithContext(req: Request, res: Response) {
@@ -1555,18 +1557,24 @@ export class GeminiAiV2Controller {
             typeof x.answer === "string"
         )
         .slice(0, numQ)
-        .map((x) => ({
-          title: String(x.title).trim(),
-          description: x.description ? String(x.description).trim() : undefined,
-          type: "MULTIPLE_CHOICE",
-          difficulty: validDifficulty.includes(String(x.difficulty || "").toUpperCase())
-            ? String(x.difficulty).toUpperCase()
-            : "NEUTRAL",
-          objectives: (x.objectives || []).map((o) => String(o).trim()).slice(0, 10),
-          objectivesWithImage: [],
-          answer: String(x.answer).trim(),
-          answer_notes: x.answer_notes ? String(x.answer_notes).trim() : undefined,
-        }));
+        .map((x) => {
+          const shuffled = randomizeQuizOptions(
+            (x.objectives || []).map((o) => String(o).trim()).slice(0, 10),
+            String(x.answer).trim()
+          );
+          return {
+            title: String(x.title).trim(),
+            description: x.description ? String(x.description).trim() : undefined,
+            type: "MULTIPLE_CHOICE",
+            difficulty: validDifficulty.includes(String(x.difficulty || "").toUpperCase())
+              ? String(x.difficulty).toUpperCase()
+              : "NEUTRAL",
+            objectives: shuffled.objectives,
+            objectivesWithImage: [],
+            answer: shuffled.answer,
+            answer_notes: x.answer_notes ? String(x.answer_notes).trim() : undefined,
+          };
+        });
 
       const usage = completion.response.usageMetadata;
       const promptTokens =
